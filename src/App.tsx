@@ -13,12 +13,68 @@ type Product = {
   image: string;
   category?: string;
   categories?: string[];
+  hasDecants?: boolean;
   promotion?: string;
   description?: string;
   status?: 'activo' | 'agotado';
+  updatedAt?: string;
 };
 
 type CartItem = Product & { quantity: number; selectedSize: string };
+
+const normalizeSize = (s: string) => {
+  if (!s) return '';
+  let str = s.toLowerCase().trim();
+  str = str.replace(/\s+/g, '');
+  if (str === '5ml' || str === '5') return '5ml';
+  if (str === '10ml' || str === '10') return '10ml';
+  if (str === '3ml' || str === '3') return '3ml';
+  if (str === '100ml' || str === '100') return '100ml';
+  if (str === '105ml' || str === '105') return '105ml';
+  if (str === '200ml' || str === '200') return '200ml';
+  return str;
+};
+
+const isDecantSize = (size: string) => {
+  const s = normalizeSize(size);
+  const match = s.match(/^(\d+)ml$/);
+  if (match) {
+    const ml = parseInt(match[1], 10);
+    return ml <= 30;
+  }
+  return s.includes('decant');
+};
+
+const isProductDecant = (p: Product) => {
+  if (p.hasDecants !== undefined) return p.hasDecants;
+  const cats = p.categories || (p.category ? [p.category] : []);
+  if (cats.some(c => c.toLowerCase() === 'decants')) return true;
+  if (!p.prices) return false;
+  return Object.keys(p.prices).some(isDecantSize);
+};
+
+const getSortedSizes = (prices?: Record<string, number>): string[] => {
+  if (!prices) return [];
+  return Object.keys(prices).sort((a, b) => {
+    const numA = parseInt(a.replace(/\D/g, '')) || 0;
+    const numB = parseInt(b.replace(/\D/g, '')) || 0;
+    return numA - numB;
+  });
+};
+
+const getDefaultSelectedSize = (product: Product, isDecantsTab = false): string => {
+  const sorted = getSortedSizes(product.prices);
+  if (sorted.length === 0) return 'Botella';
+  if (isDecantsTab) {
+    const decantSize = sorted.find(isDecantSize);
+    if (decantSize) return decantSize;
+  }
+  const bottleSize = sorted.find(s => {
+    const num = parseInt(s.replace(/\D/g, '')) || 0;
+    return num >= 50 || s.toLowerCase().includes('botella');
+  });
+  return bottleSize || sorted[0];
+};
 
 function App() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -53,6 +109,15 @@ function App() {
   const [isUploading, setIsUploading] = useState(false);
   const [tempImageUrl, setTempImageUrl] = useState('');
   const [customPrices, setCustomPrices] = useState<{size: string, price: number}[]>([]);
+  const [adminSearch, setAdminSearch] = useState('');
+  const [adminCategoryFilter, setAdminCategoryFilter] = useState<'todos' | 'botellas' | 'decants' | 'agotados'>('todos');
+  const [adminToast, setAdminToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
+
+  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+    setAdminToast({ message, type });
+    setTimeout(() => setAdminToast(null), 3500);
+  };
 
   useEffect(() => {
     document.body.className = 'light-theme';
@@ -242,6 +307,16 @@ function App() {
     }
   };
 
+  const handleToggleProductStatus = async (product: Product) => {
+    const newStatus = product.status === 'agotado' ? 'activo' : 'agotado';
+    try {
+      await updateDoc(doc(db, 'products', product.id), { status: newStatus });
+      showToast(`Estado de "${product.name}" actualizado a ${newStatus}`);
+    } catch {
+      showToast('Error al actualizar estado del producto', 'error');
+    }
+  };
+
   const handleSaveProduct = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
@@ -253,41 +328,81 @@ function App() {
     }
 
     const pricesObj: Record<string, number> = {};
-    customPrices.forEach(p => { if (p.size && p.price > 0) pricesObj[p.size] = p.price; });
-    const basePrice = customPrices.length > 0 ? customPrices[0].price : 0;
+    customPrices.forEach(p => {
+      const cleanSz = normalizeSize(p.size);
+      if (cleanSz && p.price > 0) {
+        pricesObj[cleanSz] = p.price;
+      }
+    });
 
-    const selectedCats = formData.getAll('product_categories') as string[];
+    const priceSizes = Object.keys(pricesObj);
+    const hasDecantSizes = priceSizes.some(isDecantSize);
+
+    // Selected categories from checkboxes
+    let selectedCats = formData.getAll('product_categories') as string[];
+    selectedCats = selectedCats.map(c => c.trim()).filter(Boolean);
+
+    // Keep Decants category synchronized with presence of decants
+    if (hasDecantSizes) {
+      if (!selectedCats.includes('Decants')) selectedCats.push('Decants');
+    } else {
+      selectedCats = selectedCats.filter(c => c !== 'Decants');
+    }
+    selectedCats = Array.from(new Set(selectedCats));
+
+    // Determine base price: bottle price if exists, else first presentation price
+    let basePrice = 0;
+    const bottleKey = priceSizes.find(s => {
+      const num = parseInt(s.replace(/\D/g, '')) || 0;
+      return num >= 50 || s.toLowerCase().includes('botella');
+    });
+    if (bottleKey && pricesObj[bottleKey]) {
+      basePrice = pricesObj[bottleKey];
+    } else if (priceSizes.length > 0) {
+      basePrice = pricesObj[priceSizes[0]];
+    }
+
+    const cleanName = (formData.get('name') as string || '').trim();
     const prodData = {
-      name: formData.get('name'),
+      name: cleanName,
       price: `$${basePrice.toLocaleString('es-CO')}`,
       priceRaw: basePrice,
       prices: pricesObj,
-      category: selectedCats.length > 0 ? selectedCats[0] : (formData.get('category') || ''),
+      category: selectedCats.find(c => c !== 'Decants') || (formData.get('category') as string || 'Perfumes'),
       categories: selectedCats,
-      promotion: formData.get('promotion') || '',
-      description: formData.get('description') || '',
-      status: formData.get('status') as 'activo' | 'agotado',
-      image: imgToSave
+      hasDecants: hasDecantSizes,
+      promotion: (formData.get('promotion') as string || '').trim(),
+      description: (formData.get('description') as string || '').trim(),
+      status: (formData.get('status') as 'activo' | 'agotado') || 'activo',
+      image: imgToSave,
+      updatedAt: new Date().toISOString()
     };
 
     try {
       if (editingProduct) {
         await updateDoc(doc(db, 'products', editingProduct.id), prodData);
+        showToast(`Producto "${cleanName}" actualizado exitosamente`);
       } else {
         const newRef = doc(collection(db, 'products'));
         await setDoc(newRef, prodData);
+        showToast(`Producto "${cleanName}" creado exitosamente`);
       }
       setAdminTab('products');
       setEditingProduct(null);
       setTempImageUrl('');
-    } catch (error) {
-      alert("Error al guardar producto");
+      setCustomPrices([]);
+    } catch {
+      showToast("Error al guardar producto en la base de datos", "error");
     }
   };
 
   const handleDeleteProduct = async (id: string) => {
-    if (window.confirm('¿Seguro que deseas eliminar este producto?')) {
+    try {
       await deleteDoc(doc(db, 'products', id));
+      showToast('Producto eliminado exitosamente');
+      setDeletingProductId(null);
+    } catch {
+      showToast('Error al eliminar producto', 'error');
     }
   };
 
@@ -304,42 +419,62 @@ function App() {
       categories: newCategories,
       announcements: newAnns
     });
-    alert('Configuración guardada exitosamente');
+    showToast('Configuración guardada exitosamente');
   };
 
   const handleSavePin = async (newPin: string) => {
     if (newPin.length === 4) {
       await updateDoc(doc(db, 'settings', 'global'), { adminPin: newPin });
-      alert('PIN actualizado exitosamente');
+      showToast('PIN actualizado exitosamente');
     }
   };
 
+  const displayCategories = [
+    'Todas',
+    'Decants',
+    ...categories.filter(c => c !== 'Decants' && c !== 'Todas')
+  ];
+
   const filteredProducts = products.filter(p => {
-    const matchesCategory = activeCategory === 'Todas' || activeCategory === 'Decants' || p.category === activeCategory || (p.categories && p.categories.includes(activeCategory));
-    
-    let isDecantMatch = true;
+    // Category match
     if (activeCategory === 'Decants') {
-       isDecantMatch = p.prices ? Object.keys(p.prices).some(s => s.toLowerCase().includes('ml')) : false;
+      if (!isProductDecant(p)) return false;
+    } else if (activeCategory !== 'Todas') {
+      const cats = p.categories || (p.category ? [p.category] : []);
+      const match = p.category === activeCategory || cats.includes(activeCategory);
+      if (!match) return false;
     }
-    
-    const matchesSearch = p.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          (p.categories && p.categories.join(' ').toLowerCase().includes(searchQuery.toLowerCase()));
-    
-    return matchesCategory && matchesSearch && isDecantMatch;
+
+    // Search query match
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return true;
+    const matchName = p.name.toLowerCase().includes(q);
+    const matchCat = (p.category && p.category.toLowerCase().includes(q)) || 
+                     (p.categories && p.categories.some(c => c.toLowerCase().includes(q)));
+    const matchDesc = p.description ? p.description.toLowerCase().includes(q) : false;
+    return matchName || matchCat || matchDesc;
   });
 
-  const getBottleSize = (prices?: Record<string, number>) => {
-    if (!prices || Object.keys(prices).length === 0) return 'Botella';
-    const keys = Object.keys(prices);
-    const bottleKey = keys.find(k => k.toLowerCase().includes('100') || k.toLowerCase().includes('botella'));
-    return bottleKey || keys[0];
-  }
-
   const ProductCardComponent = ({ product }: { product: Product }) => {
-    const [selectedSize, setSelectedSize] = useState<string>(getBottleSize(product.prices));
-    
-    const availableSizes = product.prices ? Object.keys(product.prices) : [];
-    const hasDecants = availableSizes.length > 1;
+    const isDecantsView = activeCategory === 'Decants';
+    const sortedSizes = getSortedSizes(product.prices);
+    const [selectedSize, setSelectedSize] = useState<string>(() =>
+      getDefaultSelectedSize(product, isDecantsView)
+    );
+
+    useEffect(() => {
+      setSelectedSize(getDefaultSelectedSize(product, activeCategory === 'Decants'));
+    }, [product]);
+
+    const hasMultipleSizes = sortedSizes.length > 1;
+    const currentPrice = getPriceForSize(product, selectedSize);
+
+    const getSizeLabel = (sz: string) => {
+      const clean = sz.toLowerCase().trim();
+      if (clean.includes('100') || clean.includes('105') || clean.includes('botella')) return `Botella (${sz})`;
+      if (clean.endsWith('ml')) return `Decant (${sz})`;
+      return sz;
+    };
 
     return (
       <div className="product-card premium-card fade-in-up">
@@ -354,27 +489,27 @@ function App() {
           </div>
           
           <div className="product-info">
-            {product.category && <span className="product-brand">{product.category}</span>}
+            <div className="product-meta-row">
+              {product.category && <span className="product-brand">{product.category}</span>}
+              {isProductDecant(product) && <span className="decant-indicator-badge">Decant disponible</span>}
+            </div>
             <h3 className="product-title">{product.name}</h3>
             
-            {!hasDecants ? (
-              <div className="product-single-price">
-                <span className="price-val">${getPriceForSize(product, selectedSize).toLocaleString('es-CO')}</span>
-                <span className="price-label">· Botella</span>
-              </div>
-            ) : (
+            <div className="product-single-price">
+              <span className="price-val">${currentPrice.toLocaleString('es-CO')}</span>
+              <span className="price-label">· {getSizeLabel(selectedSize)}</span>
+            </div>
+
+            {hasMultipleSizes && (
               <div className="product-decants-container">
-                <div className="product-single-price">
-                   <span className="price-val">${getPriceForSize(product, selectedSize).toLocaleString('es-CO')}</span>
-                   <span className="price-label">· {selectedSize}</span>
-                </div>
                 <p className="decants-title">PRESENTACIONES</p>
                 <div className="decants-options">
-                  {availableSizes.map(size => (
+                  {sortedSizes.map(size => (
                     <button 
                       key={size} 
                       className={`decant-btn ${selectedSize === size ? 'active' : ''}`}
                       onClick={(e) => { e.stopPropagation(); setSelectedSize(size); }}
+                      title={`${size}: $${getPriceForSize(product, size).toLocaleString('es-CO')}`}
                     >
                       {size}
                     </button>
@@ -388,7 +523,7 @@ function App() {
               style={{ opacity: product.status === 'agotado' ? 0.5 : 1, pointerEvents: product.status === 'agotado' ? 'none' : 'auto' }}
               onClick={(e) => { e.stopPropagation(); addToCart(product, selectedSize); }}
             >
-              {product.status === 'agotado' ? 'AGOTADO' : '+ AGREGAR'}
+              {product.status === 'agotado' ? 'AGOTADO' : `+ AGREGAR (${selectedSize})`}
             </button>
           </div>
         </div>
@@ -465,7 +600,7 @@ function App() {
             </div>
             
             <div className="desktop-filters">
-              {['Todas', 'Decants', ...categories].map(cat => (
+              {displayCategories.map(cat => (
                 <button
                   key={cat}
                   className={`filter-chip ${activeCategory === cat ? 'active' : ''}`}
@@ -569,16 +704,19 @@ function App() {
                   <div className="modal-sizes">
                     <h4>PRESENTACIONES DISPONIBLES</h4>
                     <div className="size-selector-grid">
-                      {Object.entries(selectedProductDetails.prices).map(([size, price]) => (
-                        <div 
-                          key={size}
-                          className={`size-box ${selectedDetailsSize === size ? 'active' : ''}`}
-                          onClick={() => setSelectedDetailsSize(size)}
-                        >
-                          <span className="sz-name">{size}</span>
-                          <span className="sz-price">${price.toLocaleString('es-CO')}</span>
-                        </div>
-                      ))}
+                      {getSortedSizes(selectedProductDetails.prices).map(size => {
+                        const price = selectedProductDetails.prices![size];
+                        return (
+                          <div 
+                            key={size}
+                            className={`size-box ${selectedDetailsSize === size ? 'active' : ''}`}
+                            onClick={() => setSelectedDetailsSize(size)}
+                          >
+                            <span className="sz-name">{size}</span>
+                            <span className="sz-price">${price.toLocaleString('es-CO')}</span>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -649,7 +787,7 @@ function App() {
           <button onClick={() => setIsMobileFiltersOpen(false)}><X size={24} /></button>
         </div>
         <div className="sheet-content">
-          {['Todas', 'Decants', ...categories].map(cat => (
+          {displayCategories.map(cat => (
             <button
               key={cat}
               className={`sheet-filter-btn ${activeCategory === cat ? 'active' : ''}`}
@@ -724,103 +862,278 @@ function App() {
              )}
  
              {adminTab !== 'menu' && (
-               <div className="admin-workspace">
-                 <div className="admin-workspace-header">
-                   <button className="back-btn" onClick={() => setAdminTab('menu')}>&larr; Volver</button>
-                   <h3>{adminTab === 'products' ? 'Productos' : adminTab === 'add' ? (editingProduct ? 'Editar' : 'Nuevo') : 'Configuración'}</h3>
-                 </div>
-                 
-                 <div className="admin-content-scroll">
-                   {adminTab === 'products' && (
-                     <div className="admin-products-list">
-                       {products.length === 0 && <p style={{ color: '#888' }}>No hay productos.</p>}
-                       {products.map(p => (
-                         <div key={p.id} className="admin-product-item">
-                           <img src={p.image} alt={p.name} />
-                           <div className="admin-prod-info">
-                             <h4>{p.name}</h4>
-                             <p>{p.price}</p>
-                           </div>
-                           <div className="admin-prod-actions">
-                             <button onClick={() => { setEditingProduct(p); setCustomPrices(p.prices ? Object.entries(p.prices).map(([size, price]) => ({size, price})) : [{size: '100ml', price: p.priceRaw || 0}]); setAdminTab('add'); }} className="edit-btn"><Edit size={18} /></button>
-                             <button onClick={() => handleDeleteProduct(p.id)} className="del-btn"><Trash2 size={18} /></button>
-                           </div>
-                         </div>
-                       ))}
-                     </div>
-                   )}
- 
-                   {adminTab === 'add' && (
-                     <form onSubmit={handleSaveProduct} className="admin-form">
-                       <div className="form-group">
-                         <label>Nombre del Perfume</label>
-                         <input name="name" required defaultValue={editingProduct?.name} />
-                       </div>
-                       <div className="form-group">
-                         <label>Categorías</label>
-                         <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
-                           {categories.map(c => (
-                             <label key={c} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', margin: 0 }}>
-                               <input type="checkbox" name="product_categories" value={c} defaultChecked={editingProduct?.categories?.includes(c) || editingProduct?.category === c} />
-                               {c}
-                             </label>
-                           ))}
-                         </div>
-                       </div>
-                       <div className="form-group">
-                         <label>Estado</label>
-                         <select name="status" defaultValue={editingProduct?.status || 'activo'}>
-                           <option value="activo">Activo</option>
-                           <option value="agotado">Agotado</option>
-                         </select>
-                       </div>
-                       <div className="form-group">
-                         <label>Descripción</label>
-                         <textarea name="description" rows={3} defaultValue={editingProduct?.description}></textarea>
-                       </div>
- 
-                       <div className="form-group">
-                         <label>Tamaños y Precios</label>
-                         {customPrices.map((cp, idx) => (
-                           <div key={idx} style={{ display: 'flex', gap: '1rem', marginBottom: '0.5rem' }}>
-                             <input type="text" placeholder="Tamaño" value={cp.size} onChange={e => {
-                               const newP = [...customPrices];
-                               newP[idx].size = e.target.value;
-                               setCustomPrices(newP);
-                             }} required />
-                             <input type="number" placeholder="Precio" value={cp.price || ''} onChange={e => {
-                               const newP = [...customPrices];
-                               newP[idx].price = parseInt(e.target.value) || 0;
-                               setCustomPrices(newP);
-                             }} required />
-                             <button type="button" onClick={() => setCustomPrices(customPrices.filter((_, i) => i !== idx))} style={{ background: '#ef4444', color: 'white', border: 'none', borderRadius: '8px', padding: '0 1rem' }}>X</button>
-                           </div>
-                         ))}
-                         <button type="button" onClick={() => setCustomPrices([...customPrices, {size: '', price: 0}])} className="btn-outline-dark" style={{ marginTop: '0.5rem' }}>+ Agregar Tamaño</button>
-                       </div>
- 
-                       <div className="form-group">
-                         <label>Promoción</label>
-                         <input name="promotion" defaultValue={editingProduct?.promotion} placeholder="Ej: 30% OFF" />
-                       </div>
-                       <div className="form-group">
-                         <label>Imagen</label>
-                         <div className="upload-container">
-                           {(tempImageUrl || editingProduct?.image) && (
-                             <img src={tempImageUrl || editingProduct?.image} alt="Preview" className="image-preview" />
-                           )}
-                           <label className="btn-outline-dark upload-btn-label">
-                             {isUploading ? 'Subiendo...' : <><UploadCloud size={20} /> Subir Imagen</>}
-                             <input type="file" accept="image/*" onChange={(e) => handleFileUpload(e, false)} disabled={isUploading} hidden />
-                           </label>
-                         </div>
-                       </div>
-                       <button type="submit" className="btn-premium-solid full-width" disabled={isUploading}>
-                         <Save size={18} /> {editingProduct ? 'Guardar Cambios' : 'Crear Producto'}
-                       </button>
-                     </form>
-                   )}
- 
+                <div className="admin-workspace">
+                  {adminToast && (
+                    <div className={`admin-toast ${adminToast.type}`}>
+                      {adminToast.message}
+                    </div>
+                  )}
+
+                  {deletingProductId && (
+                    <div className="delete-confirm-overlay">
+                      <div className="delete-confirm-box">
+                        <h4>¿Eliminar producto?</h4>
+                        <p>¿Estás seguro de que deseas eliminar permanentemente <strong>{products.find(p => p.id === deletingProductId)?.name}</strong> del catálogo?</p>
+                        <div className="delete-confirm-actions">
+                          <button className="btn-secondary" onClick={() => setDeletingProductId(null)}>Cancelar</button>
+                          <button className="btn-danger-solid" onClick={() => handleDeleteProduct(deletingProductId)}>Sí, eliminar</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="admin-workspace-header">
+                    <button className="back-btn" onClick={() => setAdminTab('menu')}>&larr; Volver</button>
+                    <h3>{adminTab === 'products' ? `Productos (${products.length})` : adminTab === 'add' ? (editingProduct ? 'Editar Producto' : 'Nuevo Producto') : 'Configuración'}</h3>
+                  </div>
+                  
+                  <div className="admin-content-scroll">
+                    {adminTab === 'products' && (
+                      <div>
+                        <div className="admin-toolbar">
+                          <input 
+                            type="text" 
+                            placeholder="🔍 Buscar por nombre, marca o categoría..." 
+                            value={adminSearch} 
+                            onChange={e => setAdminSearch(e.target.value)} 
+                            className="admin-search-input" 
+                          />
+                          <div className="admin-filter-chips">
+                            <button 
+                              className={`admin-chip ${adminCategoryFilter === 'todos' ? 'active' : ''}`} 
+                              onClick={() => setAdminCategoryFilter('todos')}
+                            >
+                              Todos ({products.length})
+                            </button>
+                            <button 
+                              className={`admin-chip ${adminCategoryFilter === 'decants' ? 'active' : ''}`} 
+                              onClick={() => setAdminCategoryFilter('decants')}
+                            >
+                              Con Decants ({products.filter(isProductDecant).length})
+                            </button>
+                            <button 
+                              className={`admin-chip ${adminCategoryFilter === 'botellas' ? 'active' : ''}`} 
+                              onClick={() => setAdminCategoryFilter('botellas')}
+                            >
+                              Solo Botellas ({products.filter(p => !isProductDecant(p)).length})
+                            </button>
+                            <button 
+                              className={`admin-chip ${adminCategoryFilter === 'agotados' ? 'active' : ''}`} 
+                              onClick={() => setAdminCategoryFilter('agotados')}
+                            >
+                              Agotados ({products.filter(p => p.status === 'agotado').length})
+                            </button>
+                          </div>
+                        </div>
+
+                        {(() => {
+                          const adminFilteredProducts = products.filter(p => {
+                            if (adminCategoryFilter === 'botellas' && isProductDecant(p)) return false;
+                            if (adminCategoryFilter === 'decants' && !isProductDecant(p)) return false;
+                            if (adminCategoryFilter === 'agotados' && p.status !== 'agotado') return false;
+                            const q = adminSearch.toLowerCase().trim();
+                            if (!q) return true;
+                            return p.name.toLowerCase().includes(q) || 
+                                   (p.category && p.category.toLowerCase().includes(q)) ||
+                                   (p.categories && p.categories.some(c => c.toLowerCase().includes(q)));
+                          });
+
+                          if (adminFilteredProducts.length === 0) {
+                            return (
+                              <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--color-text-muted)' }}>
+                                <p style={{ marginBottom: '1rem' }}>No se encontraron productos con estos filtros.</p>
+                                <button className="btn-outline-dark" onClick={() => { setAdminSearch(''); setAdminCategoryFilter('todos'); }}>
+                                  Limpiar Filtros
+                                </button>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div className="admin-products-list">
+                              {adminFilteredProducts.map(p => {
+                                const hasDec = isProductDecant(p);
+                                const decSizes = getSortedSizes(p.prices).filter(isDecantSize);
+                                return (
+                                  <div key={p.id} className="admin-product-item">
+                                    <img src={p.image} alt={p.name} />
+                                    <div className="admin-prod-info">
+                                      <h4>{p.name}</h4>
+                                      <div className="admin-product-badges">
+                                        {p.category && <span className="admin-badge cat">{p.category}</span>}
+                                        {hasDec ? (
+                                          <span className="admin-badge decant">
+                                            Decants ({decSizes.length > 0 ? decSizes.join(', ') : 'Disponible'})
+                                          </span>
+                                        ) : (
+                                          <span className="admin-badge bottle">Solo Botella</span>
+                                        )}
+                                      </div>
+                                      <p style={{ marginTop: '0.35rem' }}>{p.price}</p>
+                                    </div>
+                                    <div className="admin-prod-actions" style={{ alignItems: 'center' }}>
+                                      <button 
+                                        type="button"
+                                        className={`admin-status-toggle ${p.status || 'activo'}`}
+                                        onClick={() => handleToggleProductStatus(p)}
+                                        title="Clic para cambiar entre Activo y Agotado"
+                                      >
+                                        {p.status === 'agotado' ? 'AGOTADO' : 'ACTIVO'}
+                                      </button>
+                                      <button 
+                                        onClick={() => { 
+                                          setEditingProduct(p); 
+                                          setCustomPrices(p.prices ? getSortedSizes(p.prices).map(size => ({ size, price: p.prices![size] })) : [{ size: '100ml', price: p.priceRaw || 0 }]); 
+                                          setAdminTab('add'); 
+                                        }} 
+                                        className="edit-btn"
+                                        title="Editar Producto"
+                                      >
+                                        <Edit size={18} />
+                                      </button>
+                                      <button 
+                                        onClick={() => setDeletingProductId(p.id)} 
+                                        className="del-btn"
+                                        title="Eliminar Producto"
+                                      >
+                                        <Trash2 size={18} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
+
+                    {adminTab === 'add' && (
+                      <form onSubmit={handleSaveProduct} className="admin-form">
+                        <div className="form-group">
+                          <label>Nombre del Perfume</label>
+                          <input name="name" required defaultValue={editingProduct?.name} placeholder="Ej: ASAD BOURBON" />
+                        </div>
+                        <div className="form-group">
+                          <label>Categorías</label>
+                          <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: '0.5rem' }}>
+                            Selecciona las etiquetas aplicables. Si agregas presentaciones pequeñas (ej: 5ml o 10ml), "Decants" se activará automáticamente.
+                          </p>
+                          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+                            {categories.map(c => (
+                              <label key={c} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', margin: 0 }}>
+                                <input 
+                                  type="checkbox" 
+                                  name="product_categories" 
+                                  value={c} 
+                                  defaultChecked={editingProduct?.categories?.includes(c) || editingProduct?.category === c || (c === 'Decants' && customPrices.some(cp => isDecantSize(cp.size)))} 
+                                />
+                                {c}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="form-group">
+                          <label>Estado del Producto</label>
+                          <select name="status" defaultValue={editingProduct?.status || 'activo'}>
+                            <option value="activo">Activo (Disponible para compra)</option>
+                            <option value="agotado">Agotado (Sin inventario)</option>
+                          </select>
+                        </div>
+                        <div className="form-group">
+                          <label>Descripción</label>
+                          <textarea name="description" rows={3} defaultValue={editingProduct?.description} placeholder="Notas aromáticas, acordes principales y longevidad..."></textarea>
+                        </div>
+
+                        <div className="form-group">
+                          <label>Presentaciones y Precios</label>
+                          <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: '0.5rem' }}>
+                            Usa los botones rápidos para añadir presentaciones comunes o ingresa una personalizada:
+                          </p>
+                          <div className="size-presets-grid">
+                            <button type="button" className="size-preset-btn" onClick={() => setCustomPrices([...customPrices, { size: '100ml', price: 0 }])}>+ Botella 100ml</button>
+                            <button type="button" className="size-preset-btn" onClick={() => setCustomPrices([...customPrices, { size: '5ml', price: 0 }])}>+ Decant 5ml</button>
+                            <button type="button" className="size-preset-btn" onClick={() => setCustomPrices([...customPrices, { size: '10ml', price: 0 }])}>+ Decant 10ml</button>
+                            <button type="button" className="size-preset-btn" onClick={() => setCustomPrices([...customPrices, { size: '3ml', price: 0 }])}>+ Decant 3ml</button>
+                            <button type="button" className="size-preset-btn" onClick={() => setCustomPrices([...customPrices, { size: '', price: 0 }])}>+ Otro Tamaño</button>
+                          </div>
+
+                          {customPrices.map((cp, idx) => {
+                            const isDec = isDecantSize(cp.size);
+                            return (
+                              <div key={idx} className="size-row">
+                                <input 
+                                  type="text" 
+                                  placeholder="Tamaño (ej: 5ml, 100ml)" 
+                                  value={cp.size} 
+                                  onChange={e => {
+                                    const newP = [...customPrices];
+                                    newP[idx].size = e.target.value;
+                                    setCustomPrices(newP);
+                                  }} 
+                                  required 
+                                  style={{ width: '130px' }}
+                                />
+                                <input 
+                                  type="number" 
+                                  placeholder="Precio en COP (ej: 25000)" 
+                                  value={cp.price || ''} 
+                                  onChange={e => {
+                                    const newP = [...customPrices];
+                                    newP[idx].price = parseInt(e.target.value) || 0;
+                                    setCustomPrices(newP);
+                                  }} 
+                                  required 
+                                />
+                                {cp.size && (
+                                  <span className={`size-type-tag ${isDec ? 'decant' : 'bottle'}`}>
+                                    {isDec ? 'Decant' : 'Botella'}
+                                  </span>
+                                )}
+                                <button 
+                                  type="button" 
+                                  onClick={() => setCustomPrices(customPrices.filter((_, i) => i !== idx))} 
+                                  style={{ background: '#ef4444', color: 'white', border: 'none', borderRadius: '8px', padding: '0.5rem 0.8rem', cursor: 'pointer' }}
+                                  title="Eliminar presentación"
+                                >
+                                  <X size={16} />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="form-group">
+                          <label>Promoción (Opcional)</label>
+                          <input name="promotion" defaultValue={editingProduct?.promotion} placeholder="Ej: 30% OFF o NUEVO" />
+                        </div>
+                        <div className="form-group">
+                          <label>Imagen del Producto</label>
+                          <div className="upload-container" style={{ alignItems: 'flex-start' }}>
+                            {(tempImageUrl || editingProduct?.image) && (
+                              <img src={tempImageUrl || editingProduct?.image} alt="Preview" className="image-preview" />
+                            )}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', width: '100%' }}>
+                              <label className="btn-outline-dark upload-btn-label">
+                                {isUploading ? 'Procesando imagen...' : <><UploadCloud size={20} /> Subir Imagen desde Dispositivo</>}
+                                <input type="file" accept="image/*" onChange={(e) => handleFileUpload(e, false)} disabled={isUploading} hidden />
+                              </label>
+                              <input 
+                                type="text" 
+                                placeholder="O pega una URL directa de imagen (https://...)" 
+                                value={tempImageUrl} 
+                                onChange={e => setTempImageUrl(e.target.value)} 
+                                style={{ fontSize: '0.85rem' }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                        <button type="submit" className="btn-premium-solid full-width" disabled={isUploading}>
+                          <Save size={18} /> {editingProduct ? 'Guardar Cambios' : 'Crear Producto'}
+                        </button>
+                      </form>
+                    )}
+
                    {adminTab === 'settings' && (
                      <form onSubmit={handleSaveSettings} className="admin-form">
                        <div className="form-group">
