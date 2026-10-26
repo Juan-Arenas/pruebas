@@ -1122,9 +1122,59 @@ button {
   position: relative; box-shadow: var(--shadow-lg);
 }
 
+.admin-top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1rem 1.5rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.admin-logout-btn {
+  background: transparent;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  padding: 0.4rem 0.8rem;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.admin-logout-btn:hover {
+  border-color: #ef4444;
+  color: #ef4444;
+}
+
+.admin-header-trigger-btn {
+  background: rgba(217, 119, 6, 0.1);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  color: var(--color-accent);
+  padding: 0.4rem 0.75rem;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  transition: var(--transition);
+}
+
+.admin-header-trigger-btn:hover {
+  background: var(--color-accent);
+  color: #ffffff;
+}
+
 .admin-close-btn {
-  position: absolute; top: 1.5rem; right: 1.5rem;
-  color: var(--color-text-main); z-index: 10;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--color-text-main);
 }
 .admin-close-btn:hover { color: var(--color-accent); }
 
@@ -1217,26 +1267,43 @@ button {
   top: 1rem;
   left: 50%;
   transform: translateX(-50%);
-  background: #111;
+  background: #1a1a1a;
   color: #fff;
-  padding: 0.75rem 1.5rem;
+  padding: 0.75rem 1.75rem;
   border-radius: 30px;
   font-size: 0.88rem;
   font-weight: 500;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  z-index: 100;
-  box-shadow: 0 10px 25px rgba(0,0,0,0.25);
+  z-index: 200;
+  box-shadow: 0 12px 30px rgba(0,0,0,0.3);
   animation: fadeInDown 0.3s ease;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
-.admin-toast.error {
+/* Global toast floats above everything in the admin panel */
+.admin-toast-global {
+  z-index: 9999;
+  position: absolute;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.admin-toast.success,
+.admin-toast-global.success {
+  background: #15803d;
+}
+
+.admin-toast.error,
+.admin-toast-global.error {
   background: #dc2626;
 }
 
 @keyframes fadeInDown {
-  from { opacity: 0; transform: translate(-50%, -10px); }
+  from { opacity: 0; transform: translate(-50%, -14px); }
   to { opacity: 1; transform: translate(-50%, 0); }
 }
 
@@ -1458,4 +1525,206 @@ button {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* Category Management Styles */
+.admin-category-create-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 1.5rem;
+  margin-bottom: 2rem;
+}
+
+.admin-category-create-card h4 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+  color: var(--color-text-main);
+}
+
+.admin-category-create-card p {
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+  margin-bottom: 1rem;
+}
+
+.admin-category-input-group {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.admin-category-input-group input {
+  flex: 1;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 0.95rem;
+  background: #fff !important;
+}
+
+.admin-categories-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 2.5rem;
+}
+
+.admin-category-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  padding: 1rem 1.25rem;
+  border-radius: var(--radius-sm);
+  transition: all 0.2s;
+}
+
+.admin-category-item:hover {
+  border-color: var(--color-accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.admin-category-info {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.admin-category-title {
+  font-weight: 600;
+  font-size: 1.05rem;
+  color: var(--color-text-main);
+}
+
+.admin-category-count-badge {
+  font-size: 0.75rem;
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--color-text-muted);
+  padding: 0.2rem 0.6rem;
+  border-radius: 20px;
+  font-weight: 600;
+}
+
+.admin-category-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.admin-category-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.8rem;
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--color-text-main);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.admin-category-edit-btn:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.admin-category-inline-edit {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.admin-category-inline-edit input {
+  flex: 1;
+  padding: 0.6rem 0.8rem;
+  font-size: 0.95rem;
+  background: #fff !important;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+}
+
+.admin-category-presets-card {
+  background: rgba(217, 119, 6, 0.05);
+  border: 1px solid rgba(217, 119, 6, 0.2);
+  border-radius: var(--radius-md);
+  padding: 1.25rem;
+  margin-top: 1.5rem;
+}
+
+.admin-category-presets-card h5 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+  color: var(--color-accent);
+}
+
+.admin-category-presets-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0 1rem;
+}
+
+.admin-preset-chip {
+  padding: 0.35rem 0.75rem;
+  background: #fff;
+  border: 1px dashed var(--color-border);
+  border-radius: 20px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.admin-preset-chip:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  background: rgba(217, 119, 6, 0.08);
+}
+
+.admin-preset-chip.active {
+  background: var(--color-accent);
+  color: #fff;
+  border-color: var(--color-accent);
+}
+
+/* Mobile Filter Sheet Enhancements */
+.sheet-filter-btn {
+  display: flex !important;
+  justify-content: space-between !important;
+  align-items: center !important;
+  padding: 0.9rem 1.1rem !important;
+  border-radius: var(--radius-sm) !important;
+  background: transparent;
+  transition: all 0.2s !important;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.sheet-filter-btn:hover {
+  background: var(--color-surface);
+}
+
+.sheet-filter-btn.active {
+  background: var(--color-surface) !important;
+  font-weight: 700 !important;
+  color: var(--color-accent) !important;
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-sm);
+}
+
+.sheet-filter-count {
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+  background: rgba(0, 0, 0, 0.06);
+  padding: 0.2rem 0.6rem;
+  border-radius: 12px;
+  font-weight: 600;
+}
+
 
