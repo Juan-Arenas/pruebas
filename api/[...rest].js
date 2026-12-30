@@ -31,7 +31,7 @@ function parseBody(req) {
     if (typeof req.body === 'object') return Promise.resolve(req.body);
     try {
       return Promise.resolve(JSON.parse(req.body));
-    } catch (e) {
+    } catch {
       return Promise.resolve({});
     }
   }
@@ -42,7 +42,7 @@ function parseBody(req) {
       if (!body) return resolve({});
       try {
         resolve(JSON.parse(body));
-      } catch (e) {
+      } catch {
         resolve({});
       }
     });
@@ -217,23 +217,49 @@ export default async function handler(req, res) {
 
       if (method === 'PUT' || method === 'PATCH') {
         try {
-          const name = String(payload.name || '').trim();
-          const price = String(payload.price || '');
-          const priceRaw = Number(payload.priceRaw) || 0;
-          const prices = typeof payload.prices === 'object' && payload.prices !== null ? payload.prices : {};
-          const image = payload.image ? String(payload.image) : null;
-          const category = String(payload.category || 'Unisex');
-          const categories = Array.isArray(payload.categories) ? payload.categories : [category];
-          const hasDecants = Boolean(payload.hasDecants || (payload.prices && Object.keys(payload.prices).length > 1));
-          const promotion = payload.promotion ? String(payload.promotion) : null;
-          const description = payload.description ? String(payload.description) : '';
-          const status = String(payload.status || 'activo');
+          const existingRows = await sql`
+            SELECT id, name, price, price_raw as "priceRaw", prices, image, category, categories,
+                   has_decants as "hasDecants", promotion, description, status
+            FROM hermida.products
+            WHERE id = ${productId}
+            LIMIT 1;
+          `;
+          if (existingRows.length === 0) {
+            return sendJson(res, 404, { error: 'Product not found', id: productId });
+          }
+          const existing = existingRows[0];
 
-          if (image && image.length > 50) {
+          const name = payload.name !== undefined ? String(payload.name).trim() : String(existing.name || '');
+          const price = payload.price !== undefined ? String(payload.price) : String(existing.price || '');
+          const priceRaw = payload.priceRaw !== undefined ? (Number(payload.priceRaw) || 0) : (Number(existing.priceRaw) || 0);
+          const prices = (payload.prices !== undefined && typeof payload.prices === 'object' && payload.prices !== null)
+            ? payload.prices
+            : (existing.prices && typeof existing.prices === 'object' ? existing.prices : {});
+          const category = payload.category !== undefined ? String(payload.category || 'Unisex') : String(existing.category || 'Unisex');
+          const categories = Array.isArray(payload.categories)
+            ? payload.categories
+            : (Array.isArray(existing.categories) ? existing.categories : [category]);
+          const hasDecants = payload.hasDecants !== undefined
+            ? Boolean(payload.hasDecants)
+            : Boolean(existing.hasDecants || Object.keys(prices).length > 1);
+          const promotion = payload.promotion !== undefined
+            ? (payload.promotion ? String(payload.promotion) : null)
+            : existing.promotion;
+          const description = payload.description !== undefined
+            ? (payload.description ? String(payload.description) : '')
+            : String(existing.description || '');
+          const status = payload.status !== undefined
+            ? String(payload.status || 'activo')
+            : String(existing.status || 'activo');
+
+          const incomingImage = typeof payload.image === 'string' ? payload.image : null;
+          const shouldUpdateImage = incomingImage !== null && incomingImage.length > 50;
+
+          if (shouldUpdateImage) {
             await sql`
               UPDATE hermida.products
               SET name = ${name}, price = ${price}, price_raw = ${priceRaw}, prices = ${JSON.stringify(prices)},
-                  image = ${image}, category = ${category}, categories = ${JSON.stringify(categories)},
+                  image = ${incomingImage}, category = ${category}, categories = ${JSON.stringify(categories)},
                   has_decants = ${hasDecants}, promotion = ${promotion}, description = ${description},
                   status = ${status}, updated_at = NOW()
               WHERE id = ${productId};
